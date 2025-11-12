@@ -1,13 +1,15 @@
 # Instale a biblioteca pika
-# pip install pika==1.1.0
+# pip install pika
 
 import pika
 import json
 import time
+import random
 
-def conectar_rabbitmq(amqp_url, queue_name, binding_key):
-    """Estabelece conexão com o RabbitMQ e configura a fila."""
+def conectar_rabbitmq(amqp_url):
+    """Estabelece conexão com o RabbitMQ."""
     params = pika.URLParameters(amqp_url)
+    params.socket_timeout = 5
     connection = pika.BlockingConnection(params)
     channel = connection.channel()
     
@@ -18,111 +20,77 @@ def conectar_rabbitmq(amqp_url, queue_name, binding_key):
         durable=True
     )
     
-    # Declarar fila
-    channel.queue_declare(
-        queue=queue_name,
-        durable=True
-    )
-    
-    # Vincular a fila ao exchange
-    channel.queue_bind(
-        exchange='bolsa',
-        queue=queue_name,
-        routing_key=binding_key
-    )
-    
     return connection, channel
 
-def processar_mensagem(ch, method, properties, body):
-    """Callback para processar mensagens recebidas."""
-    try:
-        # Converter a mensagem JSON para dicionário
-        mensagem = json.loads(body)
-        
-        # Extrair a routing key
-        routing_key = method.routing_key
-        
-        print(f"\nRecebida mensagem com routing key: {routing_key}")
-        print(f"Conteúdo: {mensagem}")
-        
-        # Simulação de processamento
-        print("Processando mensagem...")
-        time.sleep(0.5)  # Simular processamento
-        
-        # Verificar tipo de mensagem pelo routing key
-        if 'cotacoes' in routing_key:
-            # Processar cotação
-            acao = mensagem['acao']
-            valor = mensagem['valor']
-            variacao = mensagem['variacao']
-            print(f"Cotação de {acao}: R$ {valor} (variação: {variacao}%)")
-            
-            # Simular análise técnica
-            if variacao > 2:
-                print(f"ALERTA: {acao} em alta expressiva!")
-            elif variacao < -2:
-                print(f"ALERTA: {acao} em queda expressiva!")
-        
-        elif 'negociacoes' in routing_key:
-            # Processar negociação
-            acao = mensagem['acao']
-            quantidade = mensagem['quantidade']
-            valor_total = mensagem['valor_total']
-            tipo = mensagem['tipo']
-            print(f"Negociação de {acao}: {tipo} de {quantidade} ações por R$ {valor_total:.2f}")
-        
-        # Acknowledge da mensagem (confirma o processamento)
-        ch.basic_ack(delivery_tag=method.delivery_tag)
-        print("Mensagem processada com sucesso!")
-        
-    except Exception as e:
-        print(f"Erro ao processar mensagem: {e}")
-        # Em caso de erro, rejeita a mensagem (não volta para a fila)
-        ch.basic_nack(delivery_tag=method.delivery_tag, requeue=False)
-        
-        
-        
-def iniciar_consumer(tipo_consumer):
-    """Inicia o consumer com as configurações apropriadas."""
+def publicar_mensagem(channel, routing_key, mensagem):
+    """Publica uma mensagem no exchange com a routing key especificada."""
+    channel.basic_publish(
+        exchange='bolsa',
+        routing_key=routing_key,
+        body=json.dumps(mensagem),
+        properties=pika.BasicProperties(
+            delivery_mode=2,  # Mensagem persistente
+            content_type='application/json'
+        )
+    )
+    print(f"Mensagem enviada: {routing_key} - {mensagem}")
+    
+def simular_bolsa():
+    """Simula um producer enviando dados da bolsa de valores."""
     # URL de conexão do CloudAMQP - substitua pela sua URL
     amqp_url = 'amqps://jprewheb:knfohD9_L3rTla2XmdHmfu49_n0moGaQ@jackal.rmq.cloudamqp.com/jprewheb'
     
-    if tipo_consumer == 'cotacoes':
-        queue_name = 'cotacoes'
-        binding_key = 'bolsa.cotacoes.#'
-        print("Iniciando consumer de COTAÇÕES...")
-    elif tipo_consumer == 'negociacoes':
-        queue_name = 'negociacoes'
-        binding_key = 'bolsa.negociacoes.#'
-        print("Iniciando consumer de NEGOCIAÇÕES...")
-    else:
-        raise ValueError(f"Tipo de consumer inválido: {tipo_consumer}")
-    
     # Conectar ao RabbitMQ
-    connection, channel = conectar_rabbitmq(amqp_url, queue_name, binding_key)
+    connection, channel = conectar_rabbitmq(amqp_url)
     
-    # Configurar prefetch (quantas mensagens processar de uma vez)
-    channel.basic_qos(prefetch_count=1)
-    
-    # Configurar o consumo de mensagens
-    channel.basic_consume(
-        queue=queue_name,
-        on_message_callback=processar_mensagem
-    )
-    
-    print(f"Consumer {tipo_consumer} aguardando mensagens...")
+    acoes = ['PETR4', 'VALE3', 'ITUB4', 'BBDC4', 'ABEV3']
     
     try:
-        # Iniciar o loop de consumo
-        channel.start_consuming()
-    except KeyboardInterrupt:
-        print("Consumer interrompido pelo usuário")
+        # Simulação de envio contínuo de mensagens
+        for i in range(20):
+            # Simular cotação aleatória
+            acao = random.choice(acoes)
+            valor = round(random.uniform(10, 100), 2)
+            variacao = round(random.uniform(-5, 5), 2)
+            
+            # Mensagem de cotação
+            mensagem_cotacao = {
+                'acao': acao,
+                'valor': valor,
+                'variacao': variacao,
+                'timestamp': time.time()
+            }
+            
+            # Routing key para cotação
+            routing_key = f'bolsa.cotacoes.acoes.{acao.lower()}'
+            publicar_mensagem(channel, routing_key, mensagem_cotacao)
+            
+            # Ocasionalmente simular uma negociação
+            if random.random() > 0.7:
+                quantidade = random.randint(100, 10000)
+                tipo = random.choice(['compra', 'venda'])
+                
+                mensagem_negociacao = {
+                    'acao': acao,
+                    'quantidade': quantidade,
+                    'valor_total': quantidade * valor,
+                    'tipo': tipo,
+                    'timestamp': time.time()
+                }
+                
+                # Routing key para negociação
+                routing_key = f'bolsa.negociacoes.{tipo}.{acao.lower()}'
+                publicar_mensagem(channel, routing_key, mensagem_negociacao)
+            
+            time.sleep(1)  # Intervalo entre mensagens
+    
     finally:
-        print("Fechando conexão...")
-        channel.stop_consuming()
         connection.close()
+        print("Conexão fechada")
 
 if __name__ == "__main__":
-    # Para escolher o tipo de consumer, descomente a linha desejada:
-    iniciar_consumer('cotacoes')
-    # iniciar_consumer('negociacoes')
+    simular_bolsa()
+    
+    
+    
+    

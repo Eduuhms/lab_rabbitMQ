@@ -1,0 +1,14 @@
+{
+  "name": "lab_rabbitmq_node",
+  "version": "1.0.0",
+  "description": "Port of lab_rabbitMQ Python examples to Node.js (producer + consumer)",
+  "main": "servidor.js",
+  "scripts": {
+    "start-producer": "node servidor.js",
+    "start-consumer-cotacoes": "node cliente.js cotacoes",
+    "start-consumer-negociacoes": "node cliente.js negociacoes"
+  },
+  "dependencies": {
+    "amqplib": "^0.10.3"
+  }
+}
